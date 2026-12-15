@@ -48,6 +48,7 @@ type Config struct {
 	NetworkUpdateIntervalSec int                    `yaml:"networkUpdateIntervalSec"`
 	Metric                   metric.Config          `yaml:"metric"`
 	Redis                    redisprovider.Config   `yaml:"redis"`
+	Secure                   secureservice.Config   `yaml:"secure"`
 }
 
 func (c *Config) Init(a *app.App) (err error) {
@@ -99,7 +100,9 @@ func (c *Config) GetQuic() quic.Config {
 }
 
 func (c *Config) GetSecureService() secureservice.Config {
-	return secureservice.Config{RequireClientAuth: true}
+	cfg := c.Secure
+	cfg.RequireClientAuth = true
+	return cfg
 }
 
 func (c *Config) GetGateway() gatewayconfig.Config {
