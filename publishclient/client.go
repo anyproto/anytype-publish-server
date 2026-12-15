@@ -125,38 +125,37 @@ func (p *publishClient) ListPublishes(ctx context.Context, spaceId string) (publ
 	return resp.Publishes, nil
 }
 
-func (p *publishClient) UploadDir(ctx context.Context, uploadUrl, dir string) (err error) {
-	// Create a pipe for streaming the tar archive
+func (p *publishClient) UploadDir(ctx context.Context, uploadUrl, dir string) error {
 	pr, pw := io.Pipe()
 
-	// Start a goroutine for packing files into the tar archive
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, uploadUrl, pr)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/x-tar")
+
 	go func() {
-		tw := tar.NewWriter(pw)
 		defer func() {
-			_ = tw.Close()
 			_ = pw.Close()
 		}()
+		tw := tar.NewWriter(pw)
 
-		// Walk through the directory and add files to the tar archive
-		err = filepath.Walk(dir, func(file string, info os.FileInfo, walkErr error) error {
+		walkErr := filepath.Walk(dir, func(file string, info os.FileInfo, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
 			}
 
-			// Check if the context is cancelled
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
 			default:
 			}
 
-			// Create a header for the tar archive
 			header, err := tar.FileInfoHeader(info, info.Name())
 			if err != nil {
 				return err
 			}
 
-			// Set the correct relative file name
 			relPath, err := filepath.Rel(dir, file)
 			if err != nil {
 				return err
@@ -164,12 +163,10 @@ func (p *publishClient) UploadDir(ctx context.Context, uploadUrl, dir string) (e
 			relPath = filepath.ToSlash(relPath)
 			header.Name = relPath
 
-			// Write the header
 			if err := tw.WriteHeader(header); err != nil {
 				return err
 			}
 
-			// If it's a file, write its contents to the tar archive
 			if !info.IsDir() {
 				f, err := os.Open(file)
 				if err != nil {
@@ -186,20 +183,16 @@ func (p *publishClient) UploadDir(ctx context.Context, uploadUrl, dir string) (e
 			return nil
 		})
 
-		// Close the writer with the resulting error
-		_ = pw.CloseWithError(err)
+		if walkErr == nil {
+			walkErr = tw.Close()
+		}
+		_ = pw.CloseWithError(walkErr)
 	}()
-
-	// Send the tar archive to the server as a POST request
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, uploadUrl, pr)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/x-tar")
 
 	client := &http.Client{}
 	resp, err := client.Do(req)
 	if err != nil {
+		_ = pr.CloseWithError(err)
 		return err
 	}
 	defer resp.Body.Close()
